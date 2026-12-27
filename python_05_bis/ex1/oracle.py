@@ -33,7 +33,7 @@ def load_env() -> None:
     except ImportError:
         print("The dotenv is not installed.")
         print("Run: pip install -r ex1/requirements.txt")
-        sys.exit(0)
+        sys.exit(1)
     try:
         load_dotenv(ENV, override=False)
     except (OSError, UnicodeDecodeError):
@@ -54,16 +54,16 @@ def load_config() -> tuple[dict[str, str], dict[str, str]]:
 
 
 def load_mode(config: dict[str, str]) -> str:
-    mode = config.get("MATRIX_MODE", "").lower()
+    mode = config.get("MATRIX_MODE", "").lower().strip()
     if mode in MODES:
         return mode
     if not mode:
         return "development"
     print(
         f"WARNING: Invalid MATRIX_MODE '{mode}'\n"
-        f"Running with development mode.\n"
+        f"Running with production mode.\n"
     )
-    return "development"
+    return "production"
 
 
 def apply_defaults(
@@ -77,21 +77,26 @@ def apply_defaults(
             sources[name] = "development defaults"
 
 
-def load_log(config: dict[str, str], mode: str) -> str:
+def load_log(
+        config: dict[str, str], sources: dict[str, str], mode: str
+        ) -> str:
     fallback = "DEBUG" if mode == "development" else "WARNING"
     log = config.get("LOG_LEVEL", "").strip().upper()
     if not log:
         config["LOG_LEVEL"] = fallback
+        sources["LOG_LEVEL"] = "default"
         return fallback
 
     if log not in LOG:
         print(f"WARNING: {log} LOG_LEVEL is invalid. Using {fallback}\n")
         config["LOG_LEVEL"] = fallback
+        sources["LOG_LEVEL"] = "default"
         return fallback
 
     if mode == "production" and log == "DEBUG":
         print("WARNING: DEBUG is not allowed in production. Using INFO\n")
         config["LOG_LEVEL"] = "INFO"
+        sources["LOG_LEVEL"] = "production override"
         return "INFO"
 
     config["LOG_LEVEL"] = log
@@ -100,7 +105,9 @@ def load_log(config: dict[str, str], mode: str) -> str:
 
 def show_config(config: dict[str, str], mode: str, log: str) -> None:
     data = "Configured" if "DATABASE_URL" in config else "MISSING"
+
     api = "Authenticated" if "API_KEY" in config else "MISSING"
+
     network = "ONLINE" if "ZION_ENDPOINT" in config else "OFFLINE"
 
     print("Configuration loaded:")
@@ -111,30 +118,30 @@ def show_config(config: dict[str, str], mode: str, log: str) -> None:
     print(f"Remote Network: {network}")
 
 
-def show_warnings(
+def show_warning(
         config: dict[str, str], sources: dict[str, str], mode: str,
         missing: list[str]
         ) -> None:
     has_env = os.path.isfile(ENV)
     if not has_env and mode == "development":
-        print(f"WARNINGS: No .env file found at {ENV}; using defaults.")
+        print(f"WARNINGS: No .env found at {ENV}; using defaults.")
 
     if missing:
-        print(f"WARNINGS: Missing config values: {", ".join(missing)}")
+        print(f"WARNINGS: Missing config values: {', '.join(missing)}")
 
     if mode == "production":
         print("Runtime behavior: Production Mode is on.")
         if config.get("API_KEY") == DEFAULTS["API_KEY"]:
-            print("WARNINGS: Using development API_KEYS in production mode.")
+            print("WARNINGS: Using development APIs in production")
     else:
         print("Runtime behavior: Development Mode is on.")
 
-    default = [k for k, v in sources.items() if v == "development defaults"]
-    if default:
-        print(f"Info: Defaults used for {", ".join(default)}")
+    defaults = [k for k, v in sources.items() if v == "development defaults"]
+    if defaults:
+        print(f"Info: Defaults used for {', '.join(defaults)}")
 
 
-def check_gitignore() -> bool:
+def check_git() -> bool:
     if not os.path.isfile(GIT):
         return False
     try:
@@ -144,7 +151,7 @@ def check_gitignore() -> bool:
         return False
 
 
-def check_hardcoded_secrets(config: dict[str, str]) -> bool:
+def check_secrets(config: dict[str, str]) -> bool:
     try:
         with open(os.path.abspath(__file__), "r") as file:
             source = file.read()
@@ -154,16 +161,19 @@ def check_hardcoded_secrets(config: dict[str, str]) -> bool:
             config[name] in source
             for name in SECRETS
             if name in config and config[name] != DEFAULTS.get(name)
-        )
+            )
 
 
-def show_security(config: dict[str, str], sources: dict[str, str]) -> None:
-    git = check_gitignore()
-    secrets = check_hardcoded_secrets(config)
+def show_secrets(config: dict[str, str], sources: dict[str, str]) -> None:
+    git = check_git()
+    sec = check_secrets(config)
     override = True
 
     print("Configuration security check:")
-    print(f"[{'WARN' if secrets else 'OK'}] No hardcoded secrets detected")
+    if sec:
+        print("[WARN] A secret value appears in oracle.py")
+    else:
+        print("[OK] No hardcoded secrets detected")
     print(f"[{'OK' if git else 'WARN'}] .env file properly ignored by git")
     print(f"[{'OK' if override else 'WARN'}] Production overrides available")
 
@@ -174,15 +184,14 @@ def main() -> None:
     mode = load_mode(config)
     config["MATRIX_MODE"] = mode
     apply_defaults(config, sources, mode)
-    log = load_log(config, mode)
-
+    log = load_log(config, sources, mode)
     missing = [name for name in VARIABLES[1:] if name not in config]
 
+    show_warning(config, sources, mode, missing)
+    print()
     show_config(config, mode, log)
     print()
-    show_warnings(config, sources, mode, missing)
-    print()
-    show_security(config, sources)
+    show_secrets(config, sources)
     print()
     if missing and mode == "production":
         print("The Oracle cannot run: configuration is missing.")
