@@ -8,5 +8,5 @@ def main() -> None:
     print(f"Testing lead to gold: {res}")
 
 
-if __name__  == "__main__":
+if __name__ == "__main__":
     main()
